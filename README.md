@@ -26,6 +26,7 @@ The following input parameters are accepted:
 |`timeout-minutes`|Number|No|`30`|Job timeout in minutes|
 |`enable-coveralls`|Boolean|No|`false`|Whether to enable coverage reporting to coveralls.io|
 |`persist-python-version`|String|No|_none_|Which matrix Python version to persist artifacts for, if any|
+|`ignore-runner-unavailable`|Boolean|No|`false`|Whether to treat matrix builds that never acquire a runner as skipped rather than failed|
 
 > **Note:** the version of UV is controlled by `pyproject.toml`.  Set `required-version` in the `[tool.uv]` section.
 
@@ -38,6 +39,8 @@ Starting with `v2` of the shared workflow, the default test suite command is:
 ```
 
 If you need a different command, and it's more complicated than a single line like this, you should extract a script to somewhere in the repository and invoke that script in the `test-suite-command`.  However, in any repo that follows the standard `run` script convention, it's best just to adjust the `suite` task to do what you need.
+
+GitHub's hosted runners for some platforms (particularly MacOS) are sometimes unavailable for long periods, and a job that cannot acquire a runner fails with _"The job was not acquired by Runner of type hosted even after multiple attempts"_.  Set `ignore-runner-unavailable` to `true` for platforms where you would rather skip the build than fail it in this situation.  When this is enabled, each matrix build records a marker artifact when it starts and another when it passes, and a final Verify job checks the markers.  A matrix build that started but did not pass fails the workflow, just like normal.  A matrix build that never started (because it never acquired a runner) is reported as a warning and does not fail the workflow.  The individual matrix build still shows as failed in the list of checks, so if you use required status checks, require the Verify job rather than the individual builds.  The marker artifacts are named by OS and Python version, so do not enable this option in two jobs in the same workflow that build the same OS and Python version.
 
 > _Note:_ The matrix versions are passed in as JSON strings because GitHub Actions does not support workflow inputs of type array.  See [this discussion](https://github.com/community/community/discussions/11692?sort=top#discussioncomment-3541856).
 
@@ -86,6 +89,7 @@ jobs:
     with:
       matrix-os-version: "[ 'macos-latest' ]"
       matrix-python-version: "[ '3.15', '3.15t' ]"  # only run MacOS tests on latest Python
+      ignore-runner-unavailable: true  # MacOS runner capacity is limited, so skip the build if no runner is available
   windows-build-and-test:
     name: "Windows"
     uses: pronovic/gha-shared-workflows/.github/workflows/uv-build-and-test.yml@v10
