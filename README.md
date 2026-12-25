@@ -88,7 +88,7 @@ jobs:
     secrets: inherit
     with:
       matrix-os-version: "[ 'macos-latest' ]"
-      matrix-python-version: "[ '3.15', '3.15t' ]"  # only run MacOS tests on latest Python
+      matrix-python-version: "[ '3.15' ]"  # only run MacOS tests on latest Python
       ignore-runner-unavailable: true  # MacOS runner capacity is limited, so skip the build if no runner is available
   windows-build-and-test:
     name: "Windows"
@@ -96,7 +96,7 @@ jobs:
     secrets: inherit
     with:
       matrix-os-version: "[ 'windows-latest' ]"
-      matrix-python-version: "[ '3.15', '3.15t' ]"  # only run Windows tests on latest Python
+      matrix-python-version: "[ '3.15' ]"  # only run Windows tests on latest Python
   release:
     name: "Release"
     if: github.ref_type == 'tag'
