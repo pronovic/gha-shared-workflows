@@ -31,10 +31,19 @@ on:
         required: false
         type: string
         default: "none"  # default will never match ${{ matrix.python }}, so we default to not persisting
+      ignore-runner-unavailable:
+        description: "Whether to treat matrix builds that never acquire a runner as skipped rather than failed"
+        required: false
+        type: boolean
+        default: false
 jobs:
   build:
     name: "Build"
+    # When ignoring unavailable runners, a failed matrix build does not fail this workflow
+    # directly. Instead, the verify job decides whether each failure was a real build failure.
+    continue-on-error: ${{ inputs.ignore-runner-unavailable }}
     strategy:
+      fail-fast: ${{ !inputs.ignore-runner-unavailable }}  # a cancelled build would look like a real failure to the verify job
       matrix:
         os: "${{ fromJson(inputs.matrix-os-version) }}"
         python: "${{ fromJson(inputs.matrix-python-version) }}"
@@ -45,7 +54,22 @@ jobs:
     timeout-minutes: "${{ inputs.timeout-minutes }}"
     env:
       MYPY_NUM_WORKERS: 2  # get some parallelization on any runner; changing this invalidates the Mypy cache
-    steps: 
+    steps:
+      # The started and passed markers let the verify job distinguish a build that never acquired
+      # a runner (no started marker) from a build that ran and failed (no passed marker).
+      - name: Create build marker
+        if: "${{ inputs.ignore-runner-unavailable }}"
+        run: |
+          # Create build marker
+          echo "${{ matrix.os }} python${{ matrix.python }}" > "$RUNNER_TEMP/build-marker.txt"
+      - name: Record build started
+        if: "${{ inputs.ignore-runner-unavailable }}"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # pinned to SHA for v7.0.1
+        with:
+          name: "build-started-${{ matrix.os }}-${{ matrix.python }}"
+          path: "${{ runner.temp }}/build-marker.txt"
+          retention-days: 1
+          overwrite: true  # allows "re-run failed jobs"
       - name: Check out code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # pinned to SHA for v6.0.2
         with:
@@ -98,6 +122,50 @@ jobs:
           flag-name: "${{ runner.os }}-python${{ matrix.python }}"
           parallel: true
           file: ".coverage.lcov"
+      - name: Record build passed
+        if: "${{ inputs.ignore-runner-unavailable }}"  # implicitly also requires that all prior steps succeeded
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # pinned to SHA for v7.0.1
+        with:
+          name: "build-passed-${{ matrix.os }}-${{ matrix.python }}"
+          path: "${{ runner.temp }}/build-marker.txt"
+          retention-days: 1
+          overwrite: true  # allows "re-run failed jobs"
+  verify:
+    name: "Verify"
+    if: "${{ inputs.ignore-runner-unavailable && !cancelled() }}"
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: "${{ inputs.timeout-minutes }}"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download build markers
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # pinned to SHA for v4.1.8
+        with:
+          pattern: "build-*"
+          path: "markers"
+      - name: Verify build results
+        env:
+          MATRIX_OS: "${{ toJson(fromJson(inputs.matrix-os-version)) }}"
+          MATRIX_PYTHON: "${{ toJson(fromJson(inputs.matrix-python-version)) }}"
+        run: |
+          # Verify build results
+          failed=0
+          for os in $(jq -r '.[]' <<< "$MATRIX_OS"); do
+            for python in $(jq -r '.[]' <<< "$MATRIX_PYTHON"); do
+              build="$os-$python"
+              if [ ! -d "markers/build-started-$build" ]; then
+                echo "::warning::Build $build never acquired a runner; treating it as skipped"
+              elif [ ! -d "markers/build-passed-$build" ]; then
+                echo "::error::Build $build failed"
+                failed=1
+              else
+                echo "Build $build passed"
+              fi
+            done
+          done
+          exit $failed
   coveralls:
     name: "Coveralls"
     if: "${{ inputs.enable-coveralls }}"
